@@ -2,7 +2,7 @@
 
 A small Android app that makes a renamed copy of a template section in a OneNote notebook, because the OneNote phone app can only copy single pages.
 
-Pick a section whose name ends in "Template", type a name, tap Create. The copy is made by Microsoft's servers in the same section group as the template, and shows up in OneNote after a sync. The template's "How to Use This Section" page is left out of the copy.
+It looks and works like the Windows command prompt: it lists the sections whose names end in "Template", you type the number of one, then the name for the copy. Type HELP for the other commands. The copy is made by Microsoft's servers in the same section group as the template, and shows up in OneNote after a sync. The template's "How to Use This Section" page is left out of the copy.
 
 ## Install
 
@@ -18,7 +18,7 @@ The app signs in to your Microsoft account through an app registration that you 
 4. Open Authentication, turn "Allow public client flows" to Yes, and save.
 5. On the Overview page, copy the Application (client) ID and paste it into the app.
 
-Then tap Sign in. The app shows a short code; you paste it on Microsoft's sign-in page in your browser and approve. The app asks only for permission to read and write your OneNote notebooks.
+In the app, type PASTE to paste the ID, then press Enter to sign in. The app shows a short code; type OPEN, paste the code on Microsoft's sign-in page and approve. The app asks only for permission to read and write your OneNote notebooks.
 
 ## How it is built
 

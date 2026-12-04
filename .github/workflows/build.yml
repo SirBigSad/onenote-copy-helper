@@ -125,10 +125,10 @@ jobs:
               @Override
               protected void onCreate(Bundle state) {
                   super.onCreate(state);
-                  getWindow().setStatusBarColor(0xFF121212);
-                  getWindow().setNavigationBarColor(0xFF121212);
+                  getWindow().setStatusBarColor(0xFF0C0C0C);
+                  getWindow().setNavigationBarColor(0xFF0C0C0C);
                   web = new WebView(this);
-                  web.setBackgroundColor(0xFF121212);
+                  web.setBackgroundColor(0xFF0C0C0C);
                   WebSettings s = web.getSettings();
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
@@ -152,6 +152,32 @@ jobs:
                               cm.setPrimaryClip(ClipData.newPlainText("Sign-in code", text));
                           });
                       }
+                      // PASTE reads the sign-in ID from the clipboard
+                      @JavascriptInterface
+                      public String pasteText() {
+                          try {
+                              ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                              ClipData d = cm.getPrimaryClip();
+                              if (d == null || d.getItemCount() == 0) return "";
+                              CharSequence s = d.getItemAt(0).coerceToText(MainActivity.this);
+                              return s == null ? "" : s.toString();
+                          } catch (Exception e) { return ""; }
+                      }
+                      // OPEN shows Microsoft's sign-in page in the phone's browser
+                      @JavascriptInterface
+                      public void open(final String url) {
+                          runOnUiThread(() -> {
+                              try {
+                                  Uri u = Uri.parse(url);
+                                  String host = u.getHost() == null ? "" : u.getHost();
+                                  boolean ok = host.equals("microsoft.com") || host.endsWith(".microsoft.com") || host.equals("login.microsoftonline.com") || host.equals("login.live.com");
+                                  if ("https".equals(u.getScheme()) && ok) startActivity(new Intent(Intent.ACTION_VIEW, u));
+                              } catch (Exception e) {}
+                          });
+                      }
+                      // EXIT and the X button close the app
+                      @JavascriptInterface
+                      public void close() { runOnUiThread(() -> finish()); }
                       // Web requests to Microsoft, made by the app itself. Only Microsoft's sign-in
                       // service and Microsoft Graph are allowed, and redirects are not followed.
                       @JavascriptInterface
@@ -205,6 +231,7 @@ jobs:
                           }).start();
                       }
                   }, "Native");
+                  setContentView(web);
                   web.loadUrl("file:///android_asset/index.html");
               }
 
