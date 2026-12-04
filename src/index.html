@@ -356,8 +356,17 @@ form{margin:0}
   async function copyOne(tpl) {
     var v = await ask('Name for the new section: '), name = cleanName(v);
     if (!name) { print('Cancelled.'); print(''); return; }
-    var clash = sections.some(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId && s.name.toLowerCase() === name.toLowerCase(); });
-    if (clash) { print('A section called "' + name + '" already exists there. Pick another name.'); print(''); return; }
+    var existing = sections.filter(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId && s.name.toLowerCase() === name.toLowerCase(); })[0];
+    if (existing) {
+      print('A section called "' + existing.name + '" already exists there.');
+      var a = await ask("Add the template's missing pages to it (Y/N)? ");
+      if (!/^y/i.test(String(a || '').trim()) || /^new/.test(existing.id)) { print('Nothing was changed.'); print(''); return; }
+      var there = (await graphAll('/me/onenote/sections/' + encodeURIComponent(existing.id) + '/pages?$top=100')).map(function (p) { return p.title; });
+      var added = await fillSection(tpl, existing.id, existing.name, there);
+      print(added ? '        ' + added + ' page(s) added.' : 'It already has every page of the template.');
+      print('');
+      return;
+    }
     print('Copying ' + tpl.name + ' . . .');
     var newId = '', count = 0, viaServer = false;
     if (store.get('byhand') !== '1') {
@@ -371,7 +380,7 @@ form{margin:0}
     }
     if (!viaServer) { var made = await copyByHand(tpl, name); newId = made.id; count = made.count; }
     else if (newId) { try { await removeHowTo(newId); } catch (e) {} }
-    sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+    if (viaServer) sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
     print('        ' + (viaServer ? '1 section(s)' : count + ' page(s)') + ' copied.');
     print('Created "' + name + '"' + (tpl.groupName ? ' in ' + tpl.groupName : '') + '. It can take a minute to appear in OneNote.');
     print('');
@@ -397,28 +406,56 @@ form{margin:0}
   // Personal notebooks: make the section, then recreate each template page in it, in order.
   async function copyByHand(tpl, name) {
     var enc = encodeURIComponent;
+    var where = tpl.groupId ? '/me/onenote/sectionGroups/' + enc(tpl.groupId) + '/sections' : '/me/onenote/notebooks/' + enc(tpl.nbId) + '/sections';
+    var sec = (await graph('POST', where, { displayName: name })).json;
+    if (!sec.id) throw new Error('OneNote did not create the section.');
+    sections.push({ id: sec.id, name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+    return { id: sec.id, count: await fillSection(tpl, sec.id, name, []) };
+  }
+  // One page, with retries: OneNote sometimes answers a good request with a passing error.
+  async function copyPage(p, secId) {
+    var enc = encodeURIComponent, html = null, last = null, waits = [3000, 7000, 15000];
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try {
+        if (html === null) html = pageHtmlForCopy((await graph('GET', '/me/onenote/pages/' + enc(p.id) + '/content')).text);
+        return (await graph('POST', '/me/onenote/sections/' + enc(secId) + '/pages', html, 'text/html')).json;
+      } catch (e) {
+        if (e.needSignIn) throw e;
+        last = e;
+        if (attempt === 3) break;
+        print('        OneNote hiccuped, trying again . . .');
+        await sleep(waits[attempt]);
+        if (html !== null) {
+          // the page may have been made even though the answer was an error
+          try {
+            var now = await graphAll('/me/onenote/sections/' + enc(secId) + '/pages?$top=100');
+            var hit = now.filter(function (x) { return x.title === p.title; })[0];
+            if (hit) return hit;
+          } catch (e2) { if (e2.needSignIn) throw e2; }
+        }
+      }
+    }
+    throw last;
+  }
+  // Adds every template page the section does not have yet. Returns how many it added.
+  async function fillSection(tpl, secId, name, have) {
+    var enc = encodeURIComponent;
     var pages = await graphAll('/me/onenote/sections/' + enc(tpl.id) + '/pages?pagelevel=true&$top=100');
     pages = pages.filter(function (p) { return p.title !== HOWTO; })
       .sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); });
     if (!pages.length) throw new Error('That template has no pages to copy.');
-    var where = tpl.groupId ? '/me/onenote/sectionGroups/' + enc(tpl.groupId) + '/sections' : '/me/onenote/notebooks/' + enc(tpl.nbId) + '/sections';
-    var sec = (await graph('POST', where, { displayName: name })).json;
-    if (!sec.id) throw new Error('OneNote did not create the section.');
-    var indent = [];
-    for (var i = 0; i < pages.length; i++) {
-      var p = pages[i], num = String(i + 1); if (num.length < 2) num = ' ' + num;
-      print('  ' + num + '/' + pages.length + '  ' + (p.title || 'Untitled'));
+    var todo = pages.filter(function (p) { return have.indexOf(p.title) < 0; }), indent = [];
+    for (var i = 0; i < todo.length; i++) {
+      var p = todo[i], num = String(i + 1); if (num.length < 2) num = ' ' + num;
+      print('  ' + num + '/' + todo.length + '  ' + (p.title || 'Untitled'));
       var made;
-      try {
-        var html = (await graph('GET', '/me/onenote/pages/' + enc(p.id) + '/content')).text;
-        made = (await graph('POST', '/me/onenote/sections/' + enc(sec.id) + '/pages', pageHtmlForCopy(html), 'text/html')).json;
-      } catch (e) {
+      try { made = await copyPage(p, secId); }
+      catch (e) {
         if (e.needSignIn) throw e;
-        sections.push({ id: sec.id, name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
-        throw new Error(e.message + ' The section "' + name + '" was created with only ' + i + ' of ' + pages.length + ' pages. Delete it in OneNote before trying again.');
+        throw new Error(e.message + '. "' + name + '" has ' + (have.length + i) + ' of ' + pages.length + ' pages so far. Copy the same template to the same name again to add the rest.');
       }
-      if (Number(p.level) > 0 && made.id && i > 0) indent.push({ id: made.id, level: Number(p.level) });
-      await sleep(300);
+      if (Number(p.level) > 0 && made && made.id && (have.length + i) > 0) indent.push({ id: made.id, level: Number(p.level) });
+      await sleep(800);
     }
     var failed = 0;
     for (var k = 0; k < indent.length; k++) {
@@ -430,7 +467,7 @@ form{margin:0}
       if (!ok) failed++;
     }
     if (failed) print('Subpages are in the right order but could not be indented. Indent them in OneNote if you want them nested.');
-    return { id: sec.id, count: pages.length };
+    return todo.length;
   }
   // the template's own instructions page is not wanted in the copy
   async function removeHowTo(sectionId) {
