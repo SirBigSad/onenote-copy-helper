@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OneNote Copy Helper</title>
+<style>
+:root{--bg:#121212;--card:#1c1c1f;--line:#2c2c33;--text:#e8e6f0;--muted:#9a97a8;--accent:#a78bfa;--strong:#7c3aed;--good:#4ade80;--bad:#f87171}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+body{padding:16px 16px 40px;max-width:560px;margin:0 auto}
+h1{font-size:20px;margin:4px 0 2px}
+h2{font-size:15px;margin:22px 0 8px;color:var(--muted);font-weight:600;letter-spacing:.02em}
+p{margin:8px 0}
+.muted{color:var(--muted);font-size:14px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.build{color:var(--muted);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:12px;padding:12px 16px;min-height:48px;display:inline-block;text-decoration:none;text-align:center}
+button.primary,.btn.primary{background:var(--strong);border-color:var(--strong);color:#fff;font-weight:600}
+button.wide,.btn.wide{display:block;width:100%}
+button.small{min-height:40px;padding:8px 12px;font-size:14px}
+button:disabled{opacity:.45}
+input,select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:#0e0e10;color:var(--text)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+label{display:block;font-size:14px;color:var(--muted);margin:12px 0 6px}
+.code{font:700 30px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;text-align:center;padding:14px;border:1px dashed var(--accent);border-radius:12px;color:var(--accent);margin:10px 0;user-select:all;-webkit-user-select:all}
+.row{display:flex;gap:10px}
+.row>*{flex:1}
+.tpl{display:flex;gap:12px;align-items:center;width:100%;text-align:left;margin:8px 0;padding:12px 14px}
+.tpl .dot{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid var(--muted)}
+.tpl.on{border-color:var(--accent);background:#211a35}
+.tpl.on .dot{border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 3px #211a35}
+.tpl b{display:block;font-weight:600}
+.tpl span{display:block;color:var(--muted);font-size:13px}
+.msg{border-radius:12px;padding:12px 14px;margin:12px 0;font-size:15px;border:1px solid var(--line);background:var(--card)}
+.msg.good{border-color:#1f5a35;color:var(--good)}
+.msg.bad{border-color:#6b2424;color:var(--bad)}
+.msg.busy{color:var(--accent)}
+details{margin:10px 0}
+summary{color:var(--accent);padding:8px 0}
+ol{padding-left:22px;margin:6px 0}
+li{margin:6px 0}
+.hide{display:none!important}
+.done-list div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.done-list div:last-child{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="top">
+  <div><h1>OneNote Copy Helper</h1><div class="build">build __BUILD__</div></div>
+  <button id="menuBtn" class="small hide" type="button">Settings</button>
+</div>
+
+<!-- 1. the sign-in ID from Microsoft -->
+<section id="vSetup" class="hide">
+  <div class="card">
+    <p>This app makes a renamed copy of a template section in your OneNote notebook. Before it can sign in to your Microsoft account, it needs the ID of an app registration that you own.</p>
+    <label for="cid">Application (client) ID</label>
+    <input id="cid" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+    <p id="cidErr" class="msg bad hide"></p>
+    <p><button id="cidSave" class="primary wide" type="button">Save</button></p>
+    <details>
+      <summary>Where do I get this?</summary>
+      <ol>
+        <li>On a computer, open portal.azure.com and sign in. If it says you have no directory, sign up for the free Azure account first.</li>
+        <li>Search for "App registrations" and choose New registration.</li>
+        <li>Name it OneNote Copy Helper. For supported account types choose the option that includes personal Microsoft accounts. Leave the redirect address empty and register.</li>
+        <li>Open Authentication, turn "Allow public client flows" to Yes, and save.</li>
+        <li>On the Overview page, copy the Application (client) ID and paste it here.</li>
+      </ol>
+      <p class="muted">Microsoft renames these screens now and then, so a label may differ slightly.</p>
+    </details>
+  </div>
+</section>
+
+<!-- 2. signing in with a code -->
+<section id="vSignin" class="hide">
+  <div class="card">
+    <p>Sign in with the Microsoft account your notebook is in. The app asks only for permission to read and write your OneNote notebooks.</p>
+    <p><button id="signBtn" class="primary wide" type="button">Sign in to Microsoft</button></p>
+    <div id="codeBox" class="hide">
+      <p>1. Copy this code:</p>
+      <div id="userCode" class="code"></div>
+      <div class="row">
+        <button id="copyCode" type="button">Copy code</button>
+        <a id="openLogin" class="btn primary" href="https://microsoft.com/devicelogin">Open sign-in page</a>
+      </div>
+      <p>2. Paste it on the sign-in page and approve. Then come back here.</p>
+      <p id="waitMsg" class="msg busy">Waiting for you to finish signing in...</p>
+    </div>
+    <p id="signErr" class="msg bad hide"></p>
+  </div>
+</section>
+
+<!-- 3. the copier -->
+<section id="vMain" class="hide">
+  <p id="loadMsg" class="msg busy hide"></p>
+  <div id="mainBody" class="hide">
+    <div id="nbWrap">
+      <label for="nb">Notebook</label>
+      <select id="nb"></select>
+    </div>
+    <h2>1. Pick a template</h2>
+    <div id="tplList"></div>
+    <p id="noTpl" class="msg hide">No section with a name ending in "Template" was found in this notebook.</p>
+    <h2>2. Name the copy</h2>
+    <input id="newName" maxlength="50" autocomplete="off" placeholder="For example the zone or class name">
+    <p class="muted" id="where"></p>
+    <p><button id="createBtn" class="primary wide" type="button" disabled>Create section</button></p>
+    <p id="status" class="msg hide"></p>
+    <div id="doneWrap" class="hide">
+      <h2>Created this session</h2>
+      <div id="doneList" class="card done-list"></div>
+    </div>
+    <p><button id="refreshBtn" class="wide" type="button">Reload notebooks</button></p>
+  </div>
+</section>
+
+<!-- settings -->
+<section id="vMenu" class="hide">
+  <div class="card">
+    <p class="muted">Sign-in ID</p>
+    <p id="cidShow" style="word-break:break-all"></p>
+    <p><button id="signOut" class="wide" type="button">Sign out</button></p>
+    <p><button id="changeId" class="wide" type="button">Change the sign-in ID</button></p>
+    <p><button id="menuBack" class="primary wide" type="button">Back</button></p>
+  </div>
+  <p class="muted">Your sign-in is kept only on this phone. The app talks only to Microsoft's sign-in service and Microsoft Graph.</p>
+</section>
+
+<script>
+(function () {
+  'use strict';
+
+  var LOGIN = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
+  var GRAPH = 'https://graph.microsoft.com/v1.0';
+  var SCOPE = 'Notes.ReadWrite offline_access';
+  var HOWTO = 'How to Use This Section';
+
+  // ---------- pure helpers (also used by tests) ----------
+  function cleanName(s) {
+    var c = String(s || '').replace(/[?*\\\/:<>|&#"%~{}.]/g, '').replace(/\s+/g, ' ').trim();
+    if (c.length > 50) c = c.slice(0, 50).trim();
+    return c;
+  }
+  function isTemplate(name) { return /template$/i.test(String(name || '').trim()); }
+  function validClientId(s) { return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || '').trim()); }
+  function form(o) { return Object.keys(o).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&'); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { cleanName: cleanName, isTemplate: isTemplate, validClientId: validClientId, form: form }; return; }
+
+  // ---------- storage ----------
+  var store = {
+    get: function (k) { try { return localStorage.getItem('och.' + k); } catch (e) { return null; } },
+    set: function (k, v) { try { if (v == null) localStorage.removeItem('och.' + k); else localStorage.setItem('och.' + k, v); } catch (e) {} }
+  };
+
+  // ---------- web requests: through the phone app when there is one ----------
+  var pending = {}, seq = 0;
+  window.__httpDone = function (id, status, headers, text) {
+    var p = pending[id]; if (!p) return; delete pending[id];
+    p({ status: status, headers: headers || {}, text: text || '' });
+  };
+  function http(method, url, headers, body) {
+    if (window.Native && window.Native.http) {
+      return new Promise(function (resolve) {
+        var id = 'r' + (++seq);
+        pending[id] = resolve;
+        window.Native.http(id, method, url, JSON.stringify(headers || {}), body || '');
+      });
+    }
+    return fetch(url, { method: method, headers: headers || {}, body: method === 'GET' ? undefined : (body || undefined) }).then(function (r) {
+      return r.text().then(function (t) {
+        return { status: r.status, text: t, headers: { 'operation-location': r.headers.get('Operation-Location') || '', 'retry-after': r.headers.get('Retry-After') || '' } };
+      });
+    }).catch(function (e) { return { status: 0, text: String(e && e.message || e), headers: {} }; });
+  }
+  function parse(t) { try { return JSON.parse(t); } catch (e) { return null; } }
+
+  // ---------- signing in ----------
+  var access = null, accessUntil = 0, signinRun = 0;
+
+  function keepTokens(j) {
+    access = j.access_token;
+    accessUntil = Date.now() + (Number(j.expires_in || 3600) - 120) * 1000;
+    if (j.refresh_token) store.set('refresh', j.refresh_token);
+  }
+  function tokenCall(params) {
+    params.client_id = store.get('cid');
+    return http('POST', LOGIN + '/token', { 'Content-Type': 'application/x-www-form-urlencoded' }, form(params));
+  }
+  function NeedSignIn() { var e = new Error('Please sign in again.'); e.needSignIn = true; return e; }
+
+  async function getAccess(force) {
+    if (!force && access && Date.now() < accessUntil) return access;
+    var rt = store.get('refresh');
+    if (!rt) throw NeedSignIn();
+    var r = await tokenCall({ grant_type: 'refresh_token', refresh_token: rt, scope: SCOPE });
+    var j = parse(r.text);
+    if (r.status === 200 && j && j.access_token) { keepTokens(j); return access; }
+    if (r.status === 0) throw new Error('No connection to Microsoft. Check your internet and try again.');
+    store.set('refresh', null); access = null;
+    throw NeedSignIn();
+  }
+
+  async function startSignIn() {
+    var run = ++signinRun;
+    show('signErr', false); show('codeBox', false);
+    $('signBtn').disabled = true;
+    try {
+      var r = await http('POST', LOGIN + '/devicecode', { 'Content-Type': 'application/x-www-form-urlencoded' }, form({ client_id: store.get('cid'), scope: SCOPE }));
+      var j = parse(r.text);
+      if (r.status === 0) throw new Error('No connection to Microsoft. Check your internet and try again.');
+      if (r.status !== 200 || !j || !j.device_code) throw new Error(signInProblem(j));
+      $('userCode').textContent = j.user_code;
+      $('openLogin').href = j.verification_uri || 'https://microsoft.com/devicelogin';
+      $('waitMsg').textContent = 'Waiting for you to finish signing in...';
+      show('codeBox', true);
+      var wait = Math.max(Number(j.interval || 5), 3) * 1000;
+      var until = Date.now() + Number(j.expires_in || 900) * 1000;
+      while (Date.now() < until) {
+        await sleep(wait);
+        if (run !== signinRun) return;
+        var t = await tokenCall({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: j.device_code });
+        var tj = parse(t.text);
+        if (t.status === 200 && tj && tj.access_token) { keepTokens(tj); show('codeBox', false); $('signBtn').disabled = false; go('main'); return; }
+        var err = tj && tj.error;
+        if (err === 'authorization_pending' || t.status === 0) continue;
+        if (err === 'slow_down') { wait += 5000; continue; }
+        if (err === 'authorization_declined') throw new Error('The sign-in was declined on the Microsoft page.');
+        if (err === 'expired_token') break;
+        throw new Error(signInProblem(tj));
+      }
+      throw new Error('The code ran out before sign-in finished. Tap Sign in to get a new one.');
+    } catch (e) {
+      if (run !== signinRun) return;
+      show('codeBox', false);
+      $('signErr').textContent = e.message; show('signErr', true);
+      $('signBtn').disabled = false;
+    }
+  }
+  function signInProblem(j) {
+    var d = j && (j.error_description || j.error) || '';
+    if (/AADSTS700016|unauthorized_client|AADSTS50059/.test(d + (j && j.error || ''))) return 'Microsoft does not recognise this sign-in ID for personal accounts. Check the ID, and that the registration allows personal Microsoft accounts.';
+    if (/AADSTS7000218|AADSTS70002|invalid_client/.test(d + (j && j.error || ''))) return 'The registration is not set to allow public client flows. Turn that on under Authentication, save, and try again.';
+    return 'Microsoft refused the sign-in' + (d ? ': ' + String(d).split('\r')[0].split('\n')[0] : '.');
+  }
+
+  // ---------- Microsoft Graph ----------
+  async function graph(method, pathOrUrl, body) {
+    var url = /^https:/.test(pathOrUrl) ? pathOrUrl : GRAPH + pathOrUrl;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      var tok = await getAccess(attempt === 1 && lastStatus === 401);
+      var headers = { Authorization: 'Bearer ' + tok, Accept: 'application/json' };
+      if (body) headers['Content-Type'] = 'application/json';
+      var r = await http(method, url, headers, body ? JSON.stringify(body) : '');
+      var lastStatus = r.status;
+      if (r.status === 401 && attempt === 0) { access = null; continue; }
+      if (r.status === 429 || r.status === 503 || r.status === 504) {
+        var ra = Number(r.headers && r.headers['retry-after']) || (3 * (attempt + 1));
+        await sleep(Math.min(ra, 30) * 1000); continue;
+      }
+      if (r.status === 0) throw new Error('No connection to Microsoft. Check your internet and try again.');
+      var j = parse(r.text);
+      if (r.status >= 400) {
+        var m = j && j.error && (j.error.message || j.error.code) || ('error ' + r.status);
+        var e = new Error('OneNote said: ' + m); e.status = r.status; throw e;
+      }
+      return { json: j || {}, headers: r.headers || {}, status: r.status };
+    }
+    throw new Error('Microsoft is busy right now. Wait a minute and try again.');
+  }
+  async function graphAll(path) {
+    var out = [], next = path, guard = 0;
+    while (next && guard++ < 50) {
+      var r = await graph('GET', next);
+      out = out.concat(r.json.value || []);
+      next = r.json['@odata.nextLink'] || null;
+    }
+    return out;
+  }
+
+  // ---------- the copier ----------
+  var sections = [], picked = null, made = [];
+
+  async function loadSections() {
+    show('mainBody', false); show('status', false);
+    busy('loadMsg', 'Reading your notebooks...');
+    try {
+      sections = (await graphAll('/me/onenote/sections')).map(function (s) {
+        var nb = s.parentNotebook || {}, g = s.parentSectionGroup || null;
+        return { id: s.id, name: s.displayName || '', nbId: nb.id || '', nbName: nb.displayName || 'Notebook', groupId: g ? g.id : '', groupName: g ? (g.displayName || '') : '' };
+      });
+      show('loadMsg', false);
+      fillNotebooks(); show('mainBody', true);
+    } catch (e) {
+      if (e.needSignIn) { go('signin'); return; }
+      var m = $('loadMsg'); m.className = 'msg bad'; m.textContent = e.message + ' Tap Settings to sign out, or reopen the app to try again.';
+      show('loadMsg', true);
+    }
+  }
+  function fillNotebooks() {
+    var seen = {}, list = [];
+    sections.forEach(function (s) { if (!seen[s.nbId]) { seen[s.nbId] = { id: s.nbId, name: s.nbName, t: 0 }; list.push(seen[s.nbId]); } if (isTemplate(s.name)) seen[s.nbId].t++; });
+    list.sort(function (a, b) { return b.t - a.t || a.name.localeCompare(b.name); });
+    var sel = $('nb'), keep = store.get('nb');
+    sel.innerHTML = '';
+    list.forEach(function (n) { var o = document.createElement('option'); o.value = n.id; o.textContent = n.name; sel.appendChild(o); });
+    if (keep && seen[keep]) sel.value = keep;
+    show('nbWrap', list.length > 1);
+    fillTemplates();
+  }
+  function fillTemplates() {
+    var nbId = $('nb').value, box = $('tplList');
+    store.set('nb', nbId);
+    box.innerHTML = ''; picked = null;
+    var list = sections.filter(function (s) { return s.nbId === nbId && isTemplate(s.name); })
+      .sort(function (a, b) { return a.name.localeCompare(b.name); });
+    list.forEach(function (s) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'tpl'; b.setAttribute('aria-pressed', 'false');
+      var dot = document.createElement('i'); dot.className = 'dot';
+      var txt = document.createElement('div'), nm = document.createElement('b'), wh = document.createElement('span');
+      nm.textContent = s.name; wh.textContent = s.groupName ? 'in ' + s.groupName : 'at the top of the notebook';
+      txt.appendChild(nm); txt.appendChild(wh); b.appendChild(dot); b.appendChild(txt);
+      b.addEventListener('click', function () {
+        picked = s;
+        Array.prototype.forEach.call(box.children, function (c) { c.classList.remove('on'); c.setAttribute('aria-pressed', 'false'); });
+        b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
+        refreshCreate();
+      });
+      box.appendChild(b);
+    });
+    show('noTpl', list.length === 0);
+    refreshCreate();
+  }
+  function refreshCreate() {
+    var name = cleanName($('newName').value);
+    $('createBtn').disabled = !(picked && name) || working;
+    $('where').textContent = picked ? ('The copy goes ' + (picked.groupName ? 'in ' + picked.groupName : 'at the top of the notebook') + ', next to the template.') : '';
+  }
+  var working = false;
+  async function create() {
+    var name = cleanName($('newName').value), tpl = picked;
+    if (!tpl || !name || working) return;
+    var clash = sections.some(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId && s.name.toLowerCase() === name.toLowerCase(); });
+    if (clash) { say('bad', 'A section called "' + name + '" already exists there. Pick another name.'); return; }
+    working = true; refreshCreate();
+    say('busy', 'Asking OneNote to copy ' + tpl.name + '...');
+    try {
+      var action = tpl.groupId ? 'copyToSectionGroup' : 'copyToNotebook';
+      var r = await graph('POST', '/me/onenote/sections/' + encodeURIComponent(tpl.id) + '/' + action, { id: tpl.groupId || tpl.nbId, renameAs: name });
+      var op = r.headers['operation-location'] || r.headers['Operation-Location'] || '';
+      var newId = '';
+      if (op) {
+        var until = Date.now() + 4 * 60 * 1000, done = false;
+        while (Date.now() < until) {
+          await sleep(2500);
+          var o = (await graph('GET', op)).json, st = String(o.status || '').toLowerCase();
+          if (st === 'completed') { done = true; newId = String(o.resourceLocation || '').split('/sections/')[1] || ''; break; }
+          if (st === 'failed') throw new Error('OneNote could not make the copy' + (o.error && o.error.message ? ': ' + o.error.message : '.'));
+          say('busy', 'OneNote is copying the pages...');
+        }
+        if (!done) throw new Error('OneNote is still working on the copy. Check the notebook in a few minutes before trying again.');
+      }
+      if (newId) { try { await removeHowTo(newId); } catch (e) {} }
+      sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+      made.unshift(name + (tpl.groupName ? '  (in ' + tpl.groupName + ')' : ''));
+      $('doneList').innerHTML = ''; made.forEach(function (m) { var d = document.createElement('div'); d.textContent = m; $('doneList').appendChild(d); });
+      show('doneWrap', true);
+      $('newName').value = '';
+      say('good', 'Created "' + name + '". It can take a minute to appear in OneNote. Pull down in the section list to sync.');
+    } catch (e) {
+      if (e.needSignIn) { working = false; go('signin'); return; }
+      say('bad', e.message);
+    }
+    working = false; refreshCreate();
+  }
+  // the template's own instructions page is not wanted in the copy
+  async function removeHowTo(sectionId) {
+    for (var i = 0; i < 3; i++) {
+      var pages = (await graph('GET', '/me/onenote/sections/' + encodeURIComponent(sectionId) + '/pages?$select=id,title')).json.value || [];
+      var hit = pages.filter(function (p) { return p.title === HOWTO; })[0];
+      if (hit) { await graph('DELETE', '/me/onenote/pages/' + encodeURIComponent(hit.id)); return; }
+      if (pages.length) return;
+      await sleep(3000);
+    }
+  }
+
+  // ---------- screens ----------
+  function $(id) { return document.getElementById(id); }
+  function show(id, on) { $(id).classList.toggle('hide', !on); }
+  function busy(id, text) { var m = $(id); m.className = 'msg busy'; m.textContent = text; }
+  function say(kind, text) { var m = $('status'); m.className = 'msg ' + kind; m.textContent = text; }
+  var view = '', before = 'main';
+  function go(v) {
+    if (v !== 'signin') signinRun++;
+    if (v === 'menu') before = view;
+    view = v;
+    ['Setup', 'Signin', 'Main', 'Menu'].forEach(function (n) { show('v' + n, n.toLowerCase() === v); });
+    show('menuBtn', v === 'main' || v === 'signin');
+    if (v === 'setup') { $('cid').value = store.get('cid') || ''; show('cidErr', false); }
+    if (v === 'signin') { show('codeBox', false); show('signErr', false); $('signBtn').disabled = false; }
+    if (v === 'main') loadSections();
+    if (v === 'menu') $('cidShow').textContent = store.get('cid') || '';
+    window.scrollTo(0, 0);
+  }
+  window.__back = function () {
+    if (view === 'menu') { backFromMenu(); return true; }
+    if (view === 'setup' && store.get('cid')) { go(store.get('refresh') ? 'main' : 'signin'); return true; }
+    return false;
+  };
+  function backFromMenu() { view = before; ['Setup', 'Signin', 'Main', 'Menu'].forEach(function (n) { show('v' + n, n.toLowerCase() === view); }); show('menuBtn', true); }
+
+  $('cidSave').addEventListener('click', function () {
+    var v = $('cid').value.trim();
+    if (!validClientId(v)) { $('cidErr').textContent = 'That does not look like an Application (client) ID. It is 36 characters with four dashes.'; show('cidErr', true); return; }
+    if (v !== store.get('cid')) { store.set('refresh', null); access = null; }
+    store.set('cid', v);
+    go(store.get('refresh') ? 'main' : 'signin');
+  });
+  $('signBtn').addEventListener('click', startSignIn);
+  $('copyCode').addEventListener('click', function () {
+    var c = $('userCode').textContent;
+    try { if (window.Native && window.Native.copyText) window.Native.copyText(c); else navigator.clipboard.writeText(c); } catch (e) {}
+    $('copyCode').textContent = 'Copied';
+    setTimeout(function () { $('copyCode').textContent = 'Copy code'; }, 1500);
+  });
+  $('nb').addEventListener('change', fillTemplates);
+  $('newName').addEventListener('input', refreshCreate);
+  $('createBtn').addEventListener('click', create);
+  $('refreshBtn').addEventListener('click', loadSections);
+  $('menuBtn').addEventListener('click', function () { go('menu'); });
+  $('menuBack').addEventListener('click', backFromMenu);
+  $('signOut').addEventListener('click', function () { store.set('refresh', null); access = null; sections = []; go('signin'); });
+  $('changeId').addEventListener('click', function () { go('setup'); });
+
+  if (!store.get('cid')) go('setup');
+  else if (!store.get('refresh')) go('signin');
+  else go('main');
+})();
+</script>
+</body>
+</html>
