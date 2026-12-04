@@ -6,7 +6,8 @@
 <title>OneNote Copy Helper</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;background:#0c0c0c;color:#cccccc;-webkit-text-size-adjust:100%}
+:root{--bg:#0c0c0c;--fg:#cccccc}
+html,body{margin:0;background:var(--bg);color:var(--fg);-webkit-text-size-adjust:100%}
 body{font:14px/1.3 "Cascadia Mono",Consolas,"Lucida Console","Roboto Mono","Droid Sans Mono",monospace;padding:34px 6px 60vh;min-height:100vh;-webkit-tap-highlight-color:transparent}
 #bar{position:fixed;left:0;right:0;top:0;height:30px;background:#2b2b2b;color:#fff;display:flex;align-items:center;font:12px/1 "Segoe UI",system-ui,sans-serif;z-index:2}
 #bar i{flex:none;width:16px;height:14px;margin:0 8px;background:#0c0c0c;border:1px solid #cfcfcf;border-top-width:3px;color:#ccc;font:bold 7px/9px monospace;font-style:normal;padding-left:1px;overflow:hidden}
@@ -24,7 +25,7 @@ form{margin:0}
 </style>
 </head>
 <body>
-<div id="bar"><i>C:\</i><span>OneNote Copy Helper</span><button id="x" type="button" aria-label="Close">&#x2715;</button></div>
+<div id="bar"><i>C:\</i><span id="ttl">OneNote Copy Helper</span><button id="x" type="button" aria-label="Close">&#x2715;</button></div>
 <div id="out" aria-live="polite"></div>
 <form id="f" autocomplete="off"><div id="line" class="busy"><span id="prompt"></span><span id="typed"></span><span class="cur">_</span><input id="in" type="text" aria-label="Command line" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter"></div></form>
 <script>
@@ -46,7 +47,47 @@ form{margin:0}
   function validClientId(s) { return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || '').trim()); }
   function form(o) { return Object.keys(o).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&'); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { cleanName: cleanName, isTemplate: isTemplate, validClientId: validClientId, form: form }; return; }
+  function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  // codes such as "Q0014 - Name": find the ones in use and work out the next
+  var CODE_RE = /^\s*([A-Za-z]{1,5})(\d{2,6})\s*-\s+\S/;
+  function hasCode(name) { return CODE_RE.test(String(name || '')); }
+  function cleanCode(s) { var c = String(s || '').trim().toUpperCase(); return /^[A-Z]{1,5}$/.test(c) ? c : ''; }
+  function nextCode(names, prefix) {
+    var seen = {};
+    (names || []).forEach(function (n) {
+      var m = CODE_RE.exec(String(n || '')); if (!m) return;
+      var p = m[1].toUpperCase(), b = seen[p] || (seen[p] = { count: 0, max: 0, width: 0 });
+      b.count++; b.max = Math.max(b.max, parseInt(m[2], 10)); b.width = Math.max(b.width, m[2].length);
+    });
+    var p = cleanCode(prefix);
+    if (!p) {
+      var keys = Object.keys(seen).sort(function (a, b) { return seen[b].count - seen[a].count || a.localeCompare(b); });
+      if (!keys.length) return null;
+      p = keys[0];
+    }
+    var b = seen[p] || { max: 0, width: 4 }, num = String(b.max + 1);
+    while (num.length < b.width) num = '0' + num;
+    return { prefix: p, code: p + num };
+  }
+  // "Quest Index" or "Zone List" is the index for a kind such as "Quest" or "Zone"
+  function singular(w) { w = String(w || '').toLowerCase(); return w.length > 3 && /ies$/.test(w) ? w.slice(0, -3) + 'y' : w.length > 3 && /s$/.test(w) ? w.slice(0, -1) : w; }
+  function indexMatches(title, kind) {
+    var t = String(title || '').trim();
+    if (!/\s(index|list)$/i.test(t)) return false;
+    var first = singular(t.split(/\s+/)[0]);
+    return String(kind || '').split(/[^A-Za-z]+/).filter(Boolean).map(singular).indexOf(first) >= 0;
+  }
+  // the 16 command prompt colours; COLOR xy is background then text
+  var PALETTE = ['#0c0c0c', '#0037da', '#13a10e', '#3a96dd', '#c50f1f', '#881798', '#c19c00', '#cccccc', '#767676', '#3b78ff', '#16c60c', '#61d6d6', '#e74856', '#b4009e', '#f9f1a5', '#f2f2f2'];
+  function colorPair(attr) {
+    var a = String(attr || '').trim().toUpperCase();
+    if (!a) a = '07';
+    if (!/^[0-9A-F]{1,2}$/.test(a)) return null;
+    if (a.length === 1) a = '0' + a;
+    if (a[0] === a[1]) return null;
+    return { attr: a, bg: PALETTE[parseInt(a[0], 16)], fg: PALETTE[parseInt(a[1], 16)] };
+  }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { cleanName: cleanName, isTemplate: isTemplate, validClientId: validClientId, form: form, escapeHtml: escapeHtml, hasCode: hasCode, cleanCode: cleanCode, nextCode: nextCode, indexMatches: indexMatches, colorPair: colorPair }; return; }
 
   // ---------- storage ----------
   var store = {
@@ -124,7 +165,7 @@ form{margin:0}
         var ra = Number(r.headers && r.headers['retry-after']) || (3 * (attempt + 1));
         await sleep(Math.min(ra, 30) * 1000); continue;
       }
-      if (r.status === 0) throw new Error('No connection to Microsoft. Check your internet and try again.');
+      if (r.status === 0) throw new Error(/method|protocol/i.test(r.text || '') ? 'This phone could not send that request (' + r.text + ').' : 'No connection to Microsoft. Check your internet and try again.');
       var j = parse(r.text);
       if (r.status >= 400) {
         var m = j && j.error && (j.error.message || j.error.code) || ('error ' + r.status);
@@ -197,21 +238,53 @@ form{margin:0}
   var changeId = false, sections = [], nbId = '', nbName = '', tpls = [];
 
   function help() {
-    print('');
-    print('A number     Copy that template under a new name');
-    print('LIST         Show the templates again');
-    print('RELOAD       Read the notebooks again');
-    print('NOTEBOOK     Switch to another notebook');
-    print('SIGNOUT      Sign out of Microsoft');
-    print('ID           Change the sign-in ID');
-    print('CLS          Clear the screen');
-    print('VER          Show the version');
-    print('EXIT         Close the app');
-    print('');
+    [
+      '',
+      ' Copy and create',
+      'a number      Use the numbered line above',
+      'LIST          Template sections you can copy',
+      'NEW [kind]    New page from a TEMPLATE page in this section, with its subpages',
+      'CODE [x]      Show or set the code NEW puts before names (CODE NONE for none)',
+      'NOTE text     Save a note to the Inbox',
+      'ASK text      Add a line to Open Questions',
+      'DECIDE text   Add a line to the Decision Log',
+      '',
+      ' Look around',
+      'DIR           List what is here',
+      'CD name       Go into a group or section (CD .. goes up, CD \\ to the top)',
+      'TREE          Show the groups and sections below here',
+      'TYPE name     Print a page, inside a section',
+      'FIND text     Search names and page titles below here',
+      'STATS         Counts below here, or what is written inside a section',
+      '',
+      ' Other',
+      'RELOAD        Read the notebooks again',
+      'NOTEBOOK      Switch to another notebook',
+      'SIGNOUT       Sign out of Microsoft',
+      'ID            Change the sign-in ID',
+      'COLOR xy      Background and text colour, 0 to F each (COLOR alone resets)',
+      'TITLE text    Change the title bar',
+      'CLS  VER  EXIT',
+      ''
+    ].forEach(function (l) { print(l); });
+  }
+  function applyColor(attr) {
+    var c = colorPair(attr);
+    if (!c) return false;
+    document.documentElement.style.setProperty('--bg', c.bg);
+    document.documentElement.style.setProperty('--fg', c.fg);
+    store.set('color', c.attr === '07' ? null : c.attr);
+    return true;
   }
   // commands that work at every prompt; returns true when it handled the text
   function command(text) {
-    switch (String(text || '').trim().toUpperCase()) {
+    var t = String(text || '').trim(), m = /^(\S+)\s*([\s\S]*)$/.exec(t) || ['', '', ''], word = m[1].toUpperCase(), arg = m[2].trim();
+    if (word === 'COLOR') {
+      if (!applyColor(arg) && arg.length > 2) print('Use two digits from 0 to F: background, then text. For example COLOR 0A.');
+      return true;
+    }
+    if (word === 'TITLE') { $('ttl').textContent = arg || 'OneNote Copy Helper'; return true; }
+    switch (t.toUpperCase()) {
       case 'HELP': case '?': case '/?': help(); return true;
       case 'CLS': out.innerHTML = ''; return true;
       case 'VER': print(''); print(VERSION); print(''); return true;
@@ -321,8 +394,47 @@ form{margin:0}
     if (result.ok === 'ok') { print('Signed in.'); print(''); }
   }
 
-  // ---------- 3. the copier ----------
-  function promptPath() { return 'C:\\' + (nbName || 'OneNote') + '>'; }
+  // ---------- 3. the notebook ----------
+  var groups = [], cwd = { groups: [], sec: null }, lastList = null, pageCache = {};
+
+  function enc(x) { return encodeURIComponent(x); }
+  function byName(a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }); }
+  function pad2(n) { n = String(n); return n.length < 2 ? ' ' + n : n; }
+  function curGroupId() { return cwd.groups.length ? cwd.groups[cwd.groups.length - 1].id : ''; }
+  function childGroups(gid) { return groups.filter(function (g) { return g.nbId === nbId && g.parentId === (gid || ''); }).sort(byName); }
+  function childSections(gid) { return sections.filter(function (s) { return s.nbId === nbId && s.groupId === (gid || ''); }).sort(byName); }
+  function sectionsUnder(gid) {
+    var out = childSections(gid);
+    childGroups(gid).forEach(function (g) { out = out.concat(sectionsUnder(g.id)); });
+    return out;
+  }
+  function groupsUnder(gid) {
+    var out = [];
+    childGroups(gid).forEach(function (g) { out.push(g); out = out.concat(groupsUnder(g.id)); });
+    return out;
+  }
+  function groupPath(gid) {
+    var names = [], guard = 0, g = groups.filter(function (x) { return x.id === gid; })[0];
+    while (g && guard++ < 20) { names.unshift(g.name); g = g.parentId ? groups.filter(function (x) { return x.id === g.parentId; })[0] : null; }
+    return names;
+  }
+  function pathText() {
+    var p = ['C:', nbName || 'OneNote'].concat(cwd.groups.map(function (g) { return g.name; }));
+    if (cwd.sec) p.push(cwd.sec.name);
+    return p.join('\\');
+  }
+  function promptPath() { return pathText() + '>'; }
+  function saveCwd() { store.set('cwd', JSON.stringify({ g: cwd.groups.map(function (g) { return g.id; }), s: cwd.sec ? cwd.sec.id : '' })); }
+  function restoreCwd() {
+    cwd = { groups: [], sec: null };
+    var j = parse(store.get('cwd') || '') || {};
+    (j.g || []).every(function (id) {
+      var g = childGroups(curGroupId()).filter(function (x) { return x.id === id; })[0];
+      if (g) cwd.groups.push(g);
+      return !!g;
+    });
+    if (j.s && cwd.groups.length === (j.g || []).length) cwd.sec = childSections(curGroupId()).filter(function (x) { return x.id === j.s; })[0] || null;
+  }
   function notebooks() {
     var seen = {}, list = [];
     sections.forEach(function (s) { if (!seen[s.nbId]) { seen[s.nbId] = { id: s.nbId, name: s.nbName, t: 0 }; list.push(seen[s.nbId]); } if (isTemplate(s.name)) seen[s.nbId].t++; });
@@ -330,20 +442,56 @@ form{margin:0}
   }
   function useNotebook(n) {
     nbId = n.id; nbName = n.name; store.set('nb', nbId);
-    tpls = sections.filter(function (s) { return s.nbId === nbId && isTemplate(s.name); }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    tpls = sections.filter(function (s) { return s.nbId === nbId && isTemplate(s.name); }).sort(byName);
   }
+  function stamp(withTime) {
+    var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + (withTime ? ' ' + z(d.getHours()) + ':' + z(d.getMinutes()) : '');
+  }
+  function linkOf(x) {
+    var l = x && x.links || {};
+    return (l.oneNoteClientUrl && l.oneNoteClientUrl.href) || (l.oneNoteWebUrl && l.oneNoteWebUrl.href) || '';
+  }
+  function yes(a) { return /^y/i.test(String(a || '').trim()); }
+
+  async function loadAll() {
+    print('Reading your notebooks . . .');
+    sections = (await graphAll('/me/onenote/sections')).map(function (s) {
+      var nb = s.parentNotebook || {}, g = s.parentSectionGroup || null;
+      return { id: s.id, name: s.displayName || '', nbId: nb.id || '', nbName: nb.displayName || 'Notebook', groupId: g ? g.id : '', groupName: g ? (g.displayName || '') : '', links: s.links };
+    });
+    try {
+      groups = (await graphAll('/me/onenote/sectionGroups?$expand=parentNotebook,parentSectionGroup')).map(function (g) {
+        return { id: g.id, name: g.displayName || '', nbId: (g.parentNotebook || {}).id || '', parentId: (g.parentSectionGroup || {}).id || '' };
+      });
+    } catch (e) {
+      if (e.needSignIn) throw e;
+      // without the group list, show each group at the top of its notebook
+      var seen = {}; groups = [];
+      sections.forEach(function (s) { if (s.groupId && !seen[s.groupId]) { seen[s.groupId] = 1; groups.push({ id: s.groupId, name: s.groupName, nbId: s.nbId, parentId: '' }); } });
+    }
+    pageCache = {};
+  }
+  async function pagesOf(sec, fresh) {
+    if (!fresh && pageCache[sec.id]) return pageCache[sec.id];
+    var ps = (await graphAll('/me/onenote/sections/' + enc(sec.id) + '/pages?pagelevel=true&$top=100')).map(function (p) {
+      return { id: p.id, title: p.title || 'Untitled', level: Number(p.level) || 0, order: Number(p.order) || 0, links: p.links };
+    }).sort(function (a, b) { return a.order - b.order; });
+    pageCache[sec.id] = ps;
+    return ps;
+  }
+
+  // ---------- copying template sections ----------
   function listTemplates() {
     print('');
-    print(' Templates in ' + nbName);
+    print(' Template sections in ' + nbName);
     print('');
     if (!tpls.length) print('No section with a name ending in Template was found.');
-    tpls.forEach(function (s, i) {
-      var num = String(i + 1); if (num.length < 2) num = ' ' + num;
-      print(' ' + num + '. ' + s.name + (s.groupName ? '   [' + s.groupName + ']' : ''), String(i + 1));
-    });
+    tpls.forEach(function (s, i) { print(' ' + pad2(i + 1) + '. ' + s.name + (s.groupName ? '   [' + s.groupName + ']' : ''), String(i + 1)); });
     print('');
     print('Type a number to copy that template, or HELP.');
     print('');
+    lastList = { kind: 'templates', items: tpls.slice() };
   }
   async function chooseNotebook() {
     var list = notebooks();
@@ -351,24 +499,35 @@ form{margin:0}
     list.forEach(function (n, i) { print(' ' + (i + 1) + '. ' + n.name + '   (' + n.t + ' templates)', String(i + 1)); });
     print('');
     var v = await ask('Notebook number: '), n = parseInt(String(v || '').trim(), 10);
-    if (n >= 1 && n <= list.length) useNotebook(list[n - 1]); else print('Notebook not changed.');
+    if (n >= 1 && n <= list.length) { useNotebook(list[n - 1]); cwd = { groups: [], sec: null }; saveCwd(); } else print('Notebook not changed.');
+  }
+  function overviewSiblings(nbIdOf, groupId) {
+    return sections.filter(function (s) { return s.nbId === nbIdOf && s.groupId === groupId && /overview$/i.test(s.name.trim()); });
   }
   async function copyOne(tpl) {
     var v = await ask('Name for the new section: '), name = cleanName(v);
     if (!name) { print('Cancelled.'); print(''); return; }
-    var existing = sections.filter(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId && s.name.toLowerCase() === name.toLowerCase(); })[0];
+    var siblings = sections.filter(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId; });
+    var same = siblings.filter(function (s) { return hasCode(s.name) && s.name.replace(/^[^-]*-\s+/, '').toLowerCase() === name.toLowerCase(); })[0];
+    if (same) name = same.name;
+    else if (!hasCode(name)) {
+      var c = nextCode(siblings.map(function (s) { return s.name; }), '');
+      if (c) { name = cleanName(c.code + ' - ' + name); print('Next free code is ' + c.code + ', so the name is "' + name + '".'); }
+    }
+    var existing = siblings.filter(function (s) { return s.name.toLowerCase() === name.toLowerCase(); })[0];
     if (existing) {
       print('A section called "' + existing.name + '" already exists there.');
       var a = await ask("Add the template's missing pages to it (Y/N)? ");
-      if (!/^y/i.test(String(a || '').trim()) || /^new/.test(existing.id)) { print('Nothing was changed.'); print(''); return; }
-      var there = (await graphAll('/me/onenote/sections/' + encodeURIComponent(existing.id) + '/pages?$top=100')).map(function (p) { return p.title; });
+      if (!yes(a) || /^new/.test(existing.id)) { print('Nothing was changed.'); print(''); return; }
+      var there = await pagesOf(existing, true);
       var added = await fillSection(tpl, existing.id, existing.name, there);
+      delete pageCache[existing.id];
       print(added ? '        ' + added + ' page(s) added.' : 'It already has every page of the template.');
       print('');
       return;
     }
     print('Copying ' + tpl.name + ' . . .');
-    var newId = '', count = 0, viaServer = false;
+    var newId = '', count = 0, viaServer = false, link = '';
     if (store.get('byhand') !== '1') {
       try { newId = await serverCopy(tpl, name); viaServer = true; }
       catch (e) {
@@ -378,16 +537,19 @@ form{margin:0}
         print('so the pages are copied one at a time instead.');
       }
     }
-    if (!viaServer) { var made = await copyByHand(tpl, name); newId = made.id; count = made.count; }
-    else if (newId) { try { await removeHowTo(newId); } catch (e) {} }
-    if (viaServer) sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+    if (!viaServer) { var made = await copyByHand(tpl, name); newId = made.id; count = made.count; link = made.link; }
+    else {
+      if (newId) { try { await removeHowTo(newId); } catch (e) {} }
+      sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+    }
     print('        ' + (viaServer ? '1 section(s)' : count + ' page(s)') + ' copied.');
     print('Created "' + name + '"' + (tpl.groupName ? ' in ' + tpl.groupName : '') + '. It can take a minute to appear in OneNote.');
+    await offerIndex(tpl.name.replace(/\s*template$/i, ''), name, link, overviewSiblings(tpl.nbId, tpl.groupId));
     print('');
   }
   async function serverCopy(tpl, name) {
     var action = tpl.groupId ? 'copyToSectionGroup' : 'copyToNotebook';
-    var r = await graph('POST', '/me/onenote/sections/' + encodeURIComponent(tpl.id) + '/' + action, { id: tpl.groupId || tpl.nbId, renameAs: name });
+    var r = await graph('POST', '/me/onenote/sections/' + enc(tpl.id) + '/' + action, { id: tpl.groupId || tpl.nbId, renameAs: name });
     var op = r.headers['operation-location'] || r.headers['Operation-Location'] || '';
     if (!op) return '';
     var until = Date.now() + 4 * 60 * 1000;
@@ -400,24 +562,27 @@ form{margin:0}
     throw new Error('OneNote is still working on the copy. Check the notebook in a few minutes before trying again.');
   }
   // a page's HTML as OneNote gives it, made ready to be sent back as a new page
-  function pageHtmlForCopy(html) {
-    return String(html || '').replace(/<meta\s+name="created"[^>]*>/i, '').replace(/\sid="[^"]*"/g, '');
+  function pageHtmlForCopy(html, title) {
+    var h = String(html || '').replace(/<meta\s+name="created"[^>]*>/i, '').replace(/\sid="[^"]*"/g, '');
+    if (title) h = /<title>[\s\S]*?<\/title>/i.test(h) ? h.replace(/<title>[\s\S]*?<\/title>/i, function () { return '<title>' + escapeHtml(title) + '</title>'; }) : h.replace(/<head>/i, function () { return '<head><title>' + escapeHtml(title) + '</title>'; });
+    return h;
   }
   // Personal notebooks: make the section, then recreate each template page in it, in order.
   async function copyByHand(tpl, name) {
-    var enc = encodeURIComponent;
     var where = tpl.groupId ? '/me/onenote/sectionGroups/' + enc(tpl.groupId) + '/sections' : '/me/onenote/notebooks/' + enc(tpl.nbId) + '/sections';
     var sec = (await graph('POST', where, { displayName: name })).json;
     if (!sec.id) throw new Error('OneNote did not create the section.');
-    sections.push({ id: sec.id, name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
-    return { id: sec.id, count: await fillSection(tpl, sec.id, name, []) };
+    sections.push({ id: sec.id, name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName, links: sec.links });
+    return { id: sec.id, link: linkOf(sec), count: await fillSection(tpl, sec.id, name, []) };
   }
   // One page, with retries: OneNote sometimes answers a good request with a passing error.
-  async function copyPage(p, secId) {
-    var enc = encodeURIComponent, html = null, last = null, waits = [3000, 7000, 15000];
+  // opts.title renames the copy; opts.known holds the ids already in the section.
+  async function copyPage(p, secId, opts) {
+    opts = opts || {};
+    var want = opts.title || p.title, known = opts.known || {}, html = null, last = null, waits = [3000, 7000, 15000];
     for (var attempt = 0; attempt < 4; attempt++) {
       try {
-        if (html === null) html = pageHtmlForCopy((await graph('GET', '/me/onenote/pages/' + enc(p.id) + '/content')).text);
+        if (html === null) html = pageHtmlForCopy((await graph('GET', '/me/onenote/pages/' + enc(p.id) + '/content')).text, opts.title || '');
         return (await graph('POST', '/me/onenote/sections/' + enc(secId) + '/pages', html, 'text/html')).json;
       } catch (e) {
         if (e.needSignIn) throw e;
@@ -429,7 +594,7 @@ form{margin:0}
           // the page may have been made even though the answer was an error
           try {
             var now = await graphAll('/me/onenote/sections/' + enc(secId) + '/pages?$top=100');
-            var hit = now.filter(function (x) { return x.title === p.title; })[0];
+            var hit = now.filter(function (x) { return x.title === want && !known[x.id]; })[0];
             if (hit) return hit;
           } catch (e2) { if (e2.needSignIn) throw e2; }
         }
@@ -437,81 +602,424 @@ form{margin:0}
     }
     throw last;
   }
-  // Adds every template page the section does not have yet. Returns how many it added.
-  async function fillSection(tpl, secId, name, have) {
-    var enc = encodeURIComponent;
-    var pages = await graphAll('/me/onenote/sections/' + enc(tpl.id) + '/pages?pagelevel=true&$top=100');
-    pages = pages.filter(function (p) { return p.title !== HOWTO; })
-      .sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); });
-    if (!pages.length) throw new Error('That template has no pages to copy.');
-    var todo = pages.filter(function (p) { return have.indexOf(p.title) < 0; }), indent = [];
-    for (var i = 0; i < todo.length; i++) {
-      var p = todo[i], num = String(i + 1); if (num.length < 2) num = ' ' + num;
-      print('  ' + num + '/' + todo.length + '  ' + (p.title || 'Untitled'));
-      var made;
-      try { made = await copyPage(p, secId); }
-      catch (e) {
-        if (e.needSignIn) throw e;
-        throw new Error(e.message + '. "' + name + '" has ' + (have.length + i) + ' of ' + pages.length + ' pages so far. Copy the same template to the same name again to add the rest.');
-      }
-      if (Number(p.level) > 0 && made && made.id && (have.length + i) > 0) indent.push({ id: made.id, level: Number(p.level) });
-      await sleep(800);
-    }
+  async function indentPages(list) {
     var failed = 0;
-    for (var k = 0; k < indent.length; k++) {
+    for (var k = 0; k < list.length; k++) {
       var ok = false;
       for (var tries = 0; tries < 3 && !ok; tries++) {
-        try { await graph('PATCH', '/me/onenote/pages/' + enc(indent[k].id), { level: indent[k].level }); ok = true; }
+        try { await graph('PATCH', '/me/onenote/pages/' + enc(list[k].id), { level: list[k].level }); ok = true; }
         catch (e) { if (e.needSignIn) throw e; await sleep(2000); }
       }
       if (!ok) failed++;
     }
     if (failed) print('Subpages are in the right order but could not be indented. Indent them in OneNote if you want them nested.');
+    return failed;
+  }
+  // Adds every template page the section does not have yet. Returns how many it added.
+  async function fillSection(tpl, secId, name, have) {
+    var pages = (await pagesOf(tpl, true)).filter(function (p) { return p.title !== HOWTO; });
+    if (!pages.length) throw new Error('That template has no pages to copy.');
+    var known = {}, titles = {};
+    have.forEach(function (p) { known[p.id] = 1; titles[p.title] = 1; });
+    var todo = pages.filter(function (p) { return !titles[p.title]; }), indent = [];
+    for (var i = 0; i < todo.length; i++) {
+      var p = todo[i];
+      print('  ' + pad2(i + 1) + '/' + todo.length + '  ' + p.title);
+      var made;
+      try { made = await copyPage(p, secId, { known: known }); }
+      catch (e) {
+        if (e.needSignIn) throw e;
+        throw new Error(e.message + '. "' + name + '" has ' + (have.length + i) + ' of ' + pages.length + ' pages so far. Copy the same template to the same name again to add the rest.');
+      }
+      if (made && made.id) known[made.id] = 1;
+      if (p.level > 0 && made && made.id && (have.length + i) > 0) indent.push({ id: made.id, level: p.level });
+      await sleep(800);
+    }
+    await indentPages(indent);
     return todo.length;
   }
   // the template's own instructions page is not wanted in the copy
   async function removeHowTo(sectionId) {
     for (var i = 0; i < 3; i++) {
-      var pages = (await graph('GET', '/me/onenote/sections/' + encodeURIComponent(sectionId) + '/pages?$select=id,title')).json.value || [];
+      var pages = (await graph('GET', '/me/onenote/sections/' + enc(sectionId) + '/pages?$select=id,title')).json.value || [];
       var hit = pages.filter(function (p) { return p.title === HOWTO; })[0];
-      if (hit) { await graph('DELETE', '/me/onenote/pages/' + encodeURIComponent(hit.id)); return; }
+      if (hit) { await graph('DELETE', '/me/onenote/pages/' + enc(hit.id)); return; }
       if (pages.length) return;
       await sleep(3000);
     }
   }
-  async function copyFlow() {
-    print('Reading your notebooks . . .');
-    sections = (await graphAll('/me/onenote/sections')).map(function (s) {
-      var nb = s.parentNotebook || {}, g = s.parentSectionGroup || null;
-      return { id: s.id, name: s.displayName || '', nbId: nb.id || '', nbName: nb.displayName || 'Notebook', groupId: g ? g.id : '', groupName: g ? (g.displayName || '') : '' };
-    });
+
+  // ---------- adding lines to existing pages ----------
+  async function appendLine(pageId, html) {
+    await graph('PATCH', '/me/onenote/pages/' + enc(pageId) + '/content', [{ target: 'body', action: 'append', content: html }]);
+  }
+  function lineHtml(text, link) {
+    return link ? '<p><a href="' + escapeHtml(link) + '">' + escapeHtml(text) + '</a></p>' : '<p>' + escapeHtml(text) + '</p>';
+  }
+  // After something new is made: offer to list it on the matching Index or List page.
+  async function offerIndex(kind, label, link, where) {
+    var hit = null;
+    for (var i = 0; i < where.length && !hit; i++) {
+      try { hit = (await pagesOf(where[i])).filter(function (p) { return indexMatches(p.title, kind); })[0] || null; }
+      catch (e0) { if (e0.needSignIn) throw e0; }
+    }
+    if (!hit) return;
+    try {
+      var pref = store.get('idx.' + hit.id);
+      if (pref === 'never') return;
+      if (pref !== 'always') {
+        var a = String(await ask('Add it to ' + hit.title + ' (Y/N/Always/Never)? ') || '').trim().toLowerCase();
+        if (a === 'never') { store.set('idx.' + hit.id, 'never'); return; }
+        if (a === 'always' || a === 'a') store.set('idx.' + hit.id, 'always');
+        else if (!yes(a)) return;
+      }
+      await appendLine(hit.id, lineHtml(label, link));
+      print('Added to ' + hit.title + '.');
+    } catch (e) {
+      if (e.needSignIn) throw e;
+      print('The index page could not be updated: ' + e.message);
+    }
+  }
+
+  // ---------- NEW: a page from a TEMPLATE page, with its subpages ----------
+  function codeKey(sec) { return 'code.' + (sec.groupId || sec.nbId); }
+  async function codedTitle(name, sec) {
+    if (hasCode(name)) return name;
+    var set = store.get('code.' + sec.id) || store.get(codeKey(sec)) || '';
+    if (set === 'NONE') return name;
+    var sib = sections.filter(function (s) { return s.nbId === sec.nbId && s.groupId === sec.groupId; });
+    var scan = sib.length <= 15 ? sib : [sec], titles = [];
+    if (scan.some(function (s) { return !pageCache[s.id]; })) print('Checking the codes in use . . .');
+    for (var i = 0; i < scan.length; i++) {
+      try { (await pagesOf(scan[i])).forEach(function (p) { titles.push(p.title); }); }
+      catch (e) { if (e.needSignIn) throw e; }
+    }
+    var c = nextCode(titles, set);
+    if (!c) {
+      var a = cleanCode(await ask('Code for entries here, for example Q (blank for none): '));
+      store.set(codeKey(sec), a || 'NONE');
+      if (!a) return name;
+      c = nextCode(titles, a);
+    }
+    return c.code + ' - ' + name;
+  }
+  async function newPage(arg) {
+    if (!cwd.sec) { print('NEW works inside a section. Use DIR and CD to go to one first.'); print(''); return; }
+    var sec = cwd.sec, ps = await pagesOf(sec, true);
+    var t = ps.filter(function (p) { return /^TEMPLATE\b/i.test(p.title); }), tpl = null;
+    if (!t.length) { print('There is no TEMPLATE page in this section.'); print(''); return; }
+    if (arg) {
+      var m = t.filter(function (p) { return p.title.toLowerCase().indexOf(arg.toLowerCase()) >= 0; });
+      if (m.length === 1) tpl = m[0]; else if (!m.length) print('No TEMPLATE page here matches "' + arg + '".');
+    }
+    if (!tpl) {
+      if (t.length === 1) tpl = t[0];
+      else {
+        print('');
+        t.forEach(function (p, i) { print(' ' + pad2(i + 1) + '. ' + p.title, String(i + 1)); });
+        print('');
+        var n = parseInt(String(await ask('Template number: ') || '').trim(), 10);
+        if (!(n >= 1 && n <= t.length)) { print('Cancelled.'); print(''); return; }
+        tpl = t[n - 1];
+      }
+    }
+    var kind = tpl.title.replace(/^TEMPLATE\s*-?\s*/i, '') || 'page';
+    var raw = String(await ask('Name for the new ' + kind.toLowerCase() + ': ') || '').replace(/\s+/g, ' ').trim();
+    if (!raw) { print('Cancelled.'); print(''); return; }
+    var title = await codedTitle(raw, sec);
+    var at = ps.indexOf(tpl), subs = [], known = {};
+    for (var i = at + 1; i < ps.length && ps[i].level > tpl.level; i++) subs.push(ps[i]);
+    ps.forEach(function (p) { known[p.id] = 1; });
+    print('Creating ' + title + ' . . .');
+    var root = await copyPage(tpl, sec.id, { title: title, known: known }), indent = [];
+    if (root && root.id) known[root.id] = 1;
+    for (var k = 0; k < subs.length; k++) {
+      print('  + ' + subs[k].title);
+      await sleep(600);
+      var made = await copyPage(subs[k], sec.id, { known: known });
+      if (made && made.id) { known[made.id] = 1; indent.push({ id: made.id, level: subs[k].level - tpl.level }); }
+    }
+    await indentPages(indent);
+    delete pageCache[sec.id];
+    print('        ' + (1 + subs.length) + ' page(s) created.');
+    if (tpl.level > 0) print('It is at the end of the section as a top-level page. Drag it under its parent in OneNote if you want it nested.');
+    else await offerIndex(kind, title, linkOf(root), [sec].concat(overviewSiblings(sec.nbId, sec.groupId)));
+    print('');
+  }
+  function codeCommand(arg) {
+    var key = cwd.sec ? codeKey(cwd.sec) : 'code.' + (curGroupId() || nbId);
+    if (arg) {
+      var c = /^none$/i.test(arg) ? 'NONE' : cleanCode(arg);
+      if (!c) { print('A code is 1 to 5 letters, for example Q. Use CODE NONE for no code.'); print(''); return; }
+      store.set(key, c);
+      if (cwd.sec) store.set('code.' + cwd.sec.id, null);
+    }
+    var cur = (cwd.sec && store.get('code.' + cwd.sec.id)) || store.get(key);
+    print(!cur ? 'No code is set here. NEW follows the codes already on the pages, or asks.' : cur === 'NONE' ? 'NEW adds no code here.' : 'NEW uses the code ' + cur + ' here.');
+    print('');
+  }
+
+  // ---------- NOTE, ASK, DECIDE ----------
+  async function note(text) {
+    if (!text) text = String(await ask('Note: ') || '').trim();
+    if (!text) { print('Cancelled.'); print(''); return; }
+    var boxes = sections.filter(function (s) { return s.nbId === nbId && /inbox/i.test(s.name); }).sort(function (a, b) { return (a.groupId ? 1 : 0) - (b.groupId ? 1 : 0); });
+    if (!boxes.length) { print('There is no section with Inbox in its name in this notebook.'); print(''); return; }
+    var title = text.length > 60 ? text.slice(0, 57) + '...' : text;
+    var html = '<!DOCTYPE html><html><head><title>' + escapeHtml(title) + '</title></head><body><p>' + escapeHtml(text) + '</p><p>' + stamp(true) + '</p></body></html>';
+    await graph('POST', '/me/onenote/sections/' + enc(boxes[0].id) + '/pages', html, 'text/html');
+    delete pageCache[boxes[0].id];
+    print('Saved to ' + boxes[0].name + '.'); print('');
+  }
+  async function logLine(pageTitle, promptText, text) {
+    if (!text) text = String(await ask(promptText) || '').trim();
+    if (!text) { print('Cancelled.'); print(''); return; }
+    var homes = sections.filter(function (s) { return s.nbId === nbId && /^decisions$/i.test(s.name.trim()); }), hit = null;
+    for (var i = 0; i < homes.length && !hit; i++) hit = (await pagesOf(homes[i])).filter(function (p) { return p.title.toLowerCase() === pageTitle.toLowerCase(); })[0] || null;
+    if (!hit) { print('The ' + pageTitle + ' page was not found. It is expected in a section called Decisions.'); print(''); return; }
+    await appendLine(hit.id, lineHtml(stamp(false) + ': ' + text, ''));
+    print('Added to ' + pageTitle + '.'); print('');
+  }
+
+  // ---------- looking around ----------
+  function findChild(name) {
+    if (cwd.sec) return null;
+    var gid = curGroupId(), low = name.toLowerCase();
+    var items = childGroups(gid).map(function (g) { return { g: g, n: g.name.toLowerCase() }; }).concat(childSections(gid).map(function (s) { return { s: s, n: s.name.toLowerCase() }; }));
+    var hit = items.filter(function (x) { return x.n === low; });
+    if (hit.length) return hit[0];
+    hit = items.filter(function (x) { return x.n.indexOf(low) === 0; });
+    if (hit.length === 1) return hit[0];
+    hit = items.filter(function (x) { return x.n.indexOf(low) >= 0; });
+    return hit.length === 1 ? hit[0] : null;
+  }
+  function cd(arg) {
+    arg = String(arg || '').replace(/^"|"$/g, '').trim();
+    if (!arg) { print(pathText()); print(''); return; }
+    var save = { groups: cwd.groups.slice(), sec: cwd.sec };
+    if (/^[\\\/]/.test(arg)) cwd = { groups: [], sec: null };
+    var parts = arg.split(/[\\\/]+/).filter(Boolean);
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (part === '.') continue;
+      if (part === '..') { if (cwd.sec) cwd.sec = null; else cwd.groups.pop(); continue; }
+      var c = findChild(part);
+      if (!c) { cwd = save; print('The system cannot find the path specified.'); print(''); return; }
+      if (c.g) cwd.groups.push(c.g); else cwd.sec = c.s;
+    }
+    saveCwd();
+  }
+  async function dir() {
+    var items = [];
+    print(''); print(' Directory of ' + pathText()); print('');
+    if (cwd.sec) {
+      var ps = await pagesOf(cwd.sec, true);
+      ps.forEach(function (p, i) { items.push({ page: p, sec: cwd.sec }); print(' ' + pad2(i + 1) + '. ' + new Array(p.level + 1).join('  ') + p.title, String(i + 1)); });
+      print('        ' + ps.length + ' Page(s)');
+    } else {
+      var gs = childGroups(curGroupId()), ss = childSections(curGroupId()), here = cwd.groups.slice();
+      gs.forEach(function (g) { items.push({ g: g, path: here }); print(' ' + pad2(items.length) + '. <DIR>  ' + g.name, String(items.length)); });
+      ss.forEach(function (s) { items.push({ s: s, path: here }); print(' ' + pad2(items.length) + '.        ' + s.name, String(items.length)); });
+      print('        ' + gs.length + ' Dir(s), ' + ss.length + ' Section(s)');
+    }
+    print('');
+    lastList = { kind: 'dir', items: items };
+  }
+  function tree() {
+    print(pathText());
+    if (cwd.sec) { print('No subfolders exist'); print(''); return; }
+    (function walk(gid, prefix) {
+      var kids = childGroups(gid).map(function (g) { return { g: g }; }).concat(childSections(gid).map(function (s) { return { s: s }; }));
+      kids.forEach(function (k, i) {
+        var last = i === kids.length - 1;
+        print(prefix + (last ? '└───' : '├───') + (k.g ? k.g.name : k.s.name));
+        if (k.g) walk(k.g.id, prefix + (last ? '    ' : '│   '));
+      });
+      if (!kids.length && !prefix) print('No subfolders exist');
+    })(curGroupId(), '');
+    print('');
+  }
+  function bodyOf(html) { return new DOMParser().parseFromString(String(html || ''), 'text/html').body; }
+  function htmlToLines(html) {
+    var lines = [], cur = '';
+    function flush() { lines.push(cur.replace(/\s+/g, ' ').trim()); cur = ''; }
+    (function walk(n) {
+      Array.prototype.forEach.call(n.childNodes, function (c) {
+        if (c.nodeType === 3) cur += c.nodeValue;
+        else if (c.nodeType === 1) {
+          if (c.tagName === 'BR') flush();
+          else if (/^(P|DIV|H[1-6]|LI|TR|TABLE|UL|OL)$/.test(c.tagName)) { if (cur.trim()) flush(); walk(c); flush(); }
+          else walk(c);
+        }
+      });
+    })(bodyOf(html));
+    if (cur.trim()) flush();
+    var out = [];
+    lines.forEach(function (l) { if (l || (out.length && out[out.length - 1])) out.push(l); });
+    while (out.length && !out[out.length - 1]) out.pop();
+    return out;
+  }
+  // words the user wrote: text that is not a bold heading or an italic prompt
+  function wordsWritten(html) {
+    var n = 0;
+    (function walk(node, scaffold) {
+      Array.prototype.forEach.call(node.childNodes, function (c) {
+        if (c.nodeType === 3) { if (!scaffold) n += (c.nodeValue.match(/\S+/g) || []).length; }
+        else if (c.nodeType === 1) {
+          var st = (c.getAttribute('style') || '').toLowerCase();
+          walk(c, scaffold || /^(B|STRONG|I|EM)$/.test(c.tagName) || /font-weight:\s*bold|font-style:\s*italic/.test(st));
+        }
+      });
+    })(bodyOf(html), false);
+    return n;
+  }
+  function pickPage(ps, arg) {
+    var low = arg.toLowerCase();
+    if (/^\d+$/.test(arg) && lastList && lastList.kind === 'dir' && lastList.items[arg - 1] && lastList.items[arg - 1].page) return lastList.items[arg - 1].page;
+    var hit = ps.filter(function (p) { return p.title.toLowerCase() === low; });
+    if (hit.length) return hit[0];
+    hit = ps.filter(function (p) { return p.title.toLowerCase().indexOf(low) >= 0; });
+    return hit.length === 1 ? hit[0] : null;
+  }
+  async function typePage(arg, page) {
+    if (!page) {
+      if (!cwd.sec) { print('TYPE works inside a section. Use DIR and CD to go to one first.'); print(''); return; }
+      if (!arg) { print('The syntax of the command is incorrect.'); print(''); return; }
+      page = pickPage(await pagesOf(cwd.sec), arg.replace(/^"|"$/g, ''));
+      if (!page) { print('The system cannot find the file specified.'); print(''); return; }
+    }
+    var lines = htmlToLines((await graph('GET', '/me/onenote/pages/' + enc(page.id) + '/content')).text);
+    print(''); print(page.title); print('');
+    if (!lines.length) print('(nothing on this page yet)');
+    lines.slice(0, 300).forEach(function (l) { print(l); });
+    if (lines.length > 300) print('. . . ' + (lines.length - 300) + ' more lines');
+    print('');
+  }
+  // reads the page lists of many sections, asking first when that will take a while
+  async function readSections(list, why) {
+    var cold = list.filter(function (s) { return !pageCache[s.id]; });
+    if (cold.length > 15) {
+      var a = await ask('Reading ' + cold.length + ' sections takes about ' + Math.max(1, Math.round(cold.length * 1.5 / 60)) + ' minute(s). ' + why + ' (Y/N)? ');
+      if (!yes(a)) return false;
+    }
+    for (var i = 0; i < list.length; i++) {
+      if (pageCache[list[i].id]) continue;
+      try { await pagesOf(list[i]); } catch (e) { if (e.needSignIn) throw e; pageCache[list[i].id] = []; }
+      await sleep(250);
+    }
+    return true;
+  }
+  function relPath(s) { return groupPath(s.groupId).concat([s.name]).join('\\'); }
+  async function find(term) {
+    term = String(term || '').replace(/^"|"$/g, '').trim();
+    if (!term) { print('The syntax of the command is incorrect.'); print(''); return; }
+    var low = term.toLowerCase(), n = 0, scope = cwd.sec ? [cwd.sec] : sectionsUnder(curGroupId());
+    print('');
+    if (!cwd.sec) {
+      groupsUnder(curGroupId()).forEach(function (g) { if (g.name.toLowerCase().indexOf(low) >= 0) { n++; print('<DIR>  ' + groupPath(g.id).join('\\')); } });
+      scope.forEach(function (s) { if (s.name.toLowerCase().indexOf(low) >= 0) { n++; print('       ' + relPath(s)); } });
+    }
+    if (await readSections(scope, 'Search page titles too')) {
+      scope.forEach(function (s) {
+        (pageCache[s.id] || []).forEach(function (p) { if (p.title.toLowerCase().indexOf(low) >= 0) { n++; print('       ' + relPath(s) + '\\' + p.title); } });
+      });
+    }
+    print('        ' + n + ' match(es)'); print('');
+  }
+  function isEntry(p) { return p.title !== HOWTO && !/^TEMPLATE\b/i.test(p.title); }
+  async function stats() {
+    print('');
+    if (cwd.sec) {
+      var ps = (await pagesOf(cwd.sec, true)).filter(isEntry), filled = 0;
+      if (ps.length > 40 && !yes(await ask('Reading ' + ps.length + ' pages takes a while. Continue (Y/N)? '))) { print(''); return; }
+      print(' Writing in ' + cwd.sec.name); print('');
+      for (var i = 0; i < ps.length; i++) {
+        var w = wordsWritten((await graph('GET', '/me/onenote/pages/' + enc(ps[i].id) + '/content')).text);
+        if (w) filled++;
+        var label = w ? w + ' words' : 'empty';
+        print(' ' + new Array(Math.max(1, 11 - label.length)).join(' ') + label + '  ' + ps[i].title);
+        await sleep(250);
+      }
+      print('        ' + filled + ' of ' + ps.length + ' page(s) have writing');
+      print('');
+      return;
+    }
+    var gid = curGroupId(), all = sectionsUnder(gid);
+    print(' ' + pathText()); print('');
+    print('        ' + groupsUnder(gid).length + ' Dir(s), ' + all.length + ' Section(s)');
+    var counted = await readSections(all, 'Count pages too');
+    function line(name, list) {
+      var pages = 0, entries = 0;
+      list.forEach(function (s) { (pageCache[s.id] || []).forEach(function (p) { pages++; if (isEntry(p)) entries++; }); });
+      print(' ' + name + ':  ' + list.length + ' section(s)' + (counted ? ', ' + pages + ' page(s), ' + entries + ' not counting templates' : ''));
+    }
+    print('');
+    childGroups(gid).forEach(function (g) { line(g.name, sectionsUnder(g.id)); });
+    var loose = childSections(gid);
+    if (loose.length) line('(sections here)', loose);
+    if (counted) { print(''); line('Total', all); }
+    print('');
+  }
+
+  // ---------- the prompt ----------
+  async function notebookFlow() {
+    await loadAll();
     var list = notebooks();
     if (!list.length) { print('No notebooks were found in this account.'); await ask('Press Enter to try again . . . '); return; }
     var keep = store.get('nb');
     useNotebook(list.filter(function (n) { return n.id === keep; })[0] || list[0]);
+    restoreCwd();
     listTemplates();
     for (;;) {
-      var v = await ask(promptPath()), t = String(v || '').trim(), U = t.toUpperCase();
+      var v = await ask(promptPath()), t = String(v || '').trim();
       if (!t) continue;
-      if (command(t)) continue;
-      if (U === 'LIST' || U === 'DIR') { listTemplates(); continue; }
-      if (U === 'RELOAD') return;
-      if (U === 'NOTEBOOK') { if (notebooks().length > 1) await chooseNotebook(); else print('There is only one notebook.'); listTemplates(); continue; }
-      var n = /^\d+$/.test(t) ? parseInt(t, 10) : 0;
-      if (n >= 1 && n <= tpls.length) { await copyOne(tpls[n - 1]); continue; }
-      unknown(t);
+      try { if (await run(t) === 'reload') return; }
+      catch (e) {
+        if (e && (e.restart || e.needSignIn)) throw e;
+        print(e && e.message ? e.message : String(e)); print('');
+      }
     }
+  }
+  async function run(t) {
+    if (command(t)) return;
+    var m = /^(\S+?)(?=\.\.|\\|\/|\s|$)\s*([\s\S]*)$/.exec(t), word = (m ? m[1] : t).toUpperCase(), arg = m ? m[2].trim() : '';
+    if (/^\d+$/.test(t)) {
+      var it = lastList && lastList.items[parseInt(t, 10) - 1];
+      if (!it) { unknown(t); return; }
+      if (lastList.kind === 'templates') await copyOne(it);
+      else if (it.page) await typePage('', it.page);
+      else { cwd = { groups: it.path.slice(), sec: null }; if (it.g) cwd.groups.push(it.g); else cwd.sec = it.s; saveCwd(); await dir(); }
+      return;
+    }
+    switch (word) {
+      case 'LIST': listTemplates(); return;
+      case 'RELOAD': return 'reload';
+      case 'NOTEBOOK': if (notebooks().length > 1) await chooseNotebook(); else print('There is only one notebook.'); listTemplates(); return;
+      case 'CD': case 'CHDIR': cd(arg); return;
+      case 'DIR': case 'LS': await dir(); return;
+      case 'TREE': tree(); return;
+      case 'TYPE': await typePage(arg); return;
+      case 'FIND': await find(arg); return;
+      case 'STATS': await stats(); return;
+      case 'NEW': await newPage(arg); return;
+      case 'CODE': codeCommand(arg); return;
+      case 'NOTE': await note(arg); return;
+      case 'ASK': await logLine('Open Questions', 'Question: ', arg); return;
+      case 'DECIDE': await logLine('Decision Log', 'Decision: ', arg); return;
+    }
+    unknown(t);
   }
 
   async function main() {
+    applyColor(store.get('color') || '');
     print(VERSION);
-    print('Copies a OneNote template section under a new name.');
+    print('Copies OneNote templates and keeps your design notebook moving.');
     print('');
     for (;;) {
       try {
         if (!store.get('cid') || changeId) await setupFlow();
         else if (!store.get('refresh')) await signinFlow();
-        else await copyFlow();
+        else await notebookFlow();
       } catch (e) {
         if (e && e.restart) continue;
         if (e && e.needSignIn) { store.set('refresh', null); access = null; print('Your sign-in has run out.'); print(''); continue; }

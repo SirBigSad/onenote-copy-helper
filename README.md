@@ -2,7 +2,25 @@
 
 A small Android app that makes a renamed copy of a template section in a OneNote notebook, because the OneNote phone app can only copy single pages.
 
-It looks and works like the Windows command prompt: it lists the sections whose names end in "Template", you type the number of one, then the name for the copy. Type HELP for the other commands. The copy lands in the same section group as the template and shows up in OneNote after a sync. Microsoft only copies whole sections in work or school notebooks, so in a personal notebook the app makes the section and recreates the template's pages in it one at a time. The template's "How to Use This Section" page is left out of the copy.
+It looks and works like the Windows command prompt. Type HELP in the app for the full list.
+
+| Command | What it does |
+|---|---|
+| a number | Uses the numbered line above: copies that template section, goes into that group, or prints that page |
+| `LIST` | Lists the sections whose names end in "Template" |
+| `NEW [kind]` | Inside a section, makes a page from a TEMPLATE page with its subpages, and puts the next free code before the name (`Q0014 - Name`) |
+| `CODE [x]` | Shows or sets the code `NEW` uses here |
+| `NOTE text` | Saves a dated note to the Inbox section |
+| `ASK text`, `DECIDE text` | Adds a dated line to Open Questions or the Decision Log |
+| `DIR`, `CD`, `TREE` | Walks the notebook like folders |
+| `TYPE name` | Prints a page's text |
+| `FIND text` | Searches group, section and page names below where you are |
+| `STATS` | Counts below where you are; inside a section, shows which pages have writing |
+| `COLOR xy`, `TITLE text`, `CLS`, `VER`, `EXIT` | As in the real thing |
+
+After a new entry is made, the app offers to add a linked line to the matching Index or List page. Every command either reads or adds; none deletes or overwrites what is in the notebook.
+
+Microsoft only copies whole sections in work or school notebooks, so in a personal notebook the app makes the section and recreates the template's pages in it one at a time. The template's "How to Use This Section" page is left out of the copy.
 
 ## Install
 
