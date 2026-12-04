@@ -111,13 +111,13 @@ form{margin:0}
   }
 
   // ---------- Microsoft Graph ----------
-  async function graph(method, pathOrUrl, body) {
+  async function graph(method, pathOrUrl, body, rawType) {
     var url = /^https:/.test(pathOrUrl) ? pathOrUrl : GRAPH + pathOrUrl;
     for (var attempt = 0; attempt < 4; attempt++) {
       var tok = await getAccess(attempt === 1 && lastStatus === 401);
       var headers = { Authorization: 'Bearer ' + tok, Accept: 'application/json' };
-      if (body) headers['Content-Type'] = 'application/json';
-      var r = await http(method, url, headers, body ? JSON.stringify(body) : '');
+      if (body) headers['Content-Type'] = rawType || 'application/json';
+      var r = await http(method, url, headers, body ? (rawType ? body : JSON.stringify(body)) : '');
       var lastStatus = r.status;
       if (r.status === 401 && attempt === 0) { access = null; continue; }
       if (r.status === 429 || r.status === 503 || r.status === 504) {
@@ -130,7 +130,7 @@ form{margin:0}
         var m = j && j.error && (j.error.message || j.error.code) || ('error ' + r.status);
         var e = new Error('OneNote said: ' + m); e.status = r.status; throw e;
       }
-      return { json: j || {}, headers: r.headers || {}, status: r.status };
+      return { json: j || {}, text: r.text || '', headers: r.headers || {}, status: r.status };
     }
     throw new Error('Microsoft is busy right now. Wait a minute and try again.');
   }
@@ -359,24 +359,78 @@ form{margin:0}
     var clash = sections.some(function (s) { return s.nbId === tpl.nbId && s.groupId === tpl.groupId && s.name.toLowerCase() === name.toLowerCase(); });
     if (clash) { print('A section called "' + name + '" already exists there. Pick another name.'); print(''); return; }
     print('Copying ' + tpl.name + ' . . .');
-    var action = tpl.groupId ? 'copyToSectionGroup' : 'copyToNotebook';
-    var r = await graph('POST', '/me/onenote/sections/' + encodeURIComponent(tpl.id) + '/' + action, { id: tpl.groupId || tpl.nbId, renameAs: name });
-    var op = r.headers['operation-location'] || r.headers['Operation-Location'] || '', newId = '';
-    if (op) {
-      var until = Date.now() + 4 * 60 * 1000, done = false;
-      while (Date.now() < until) {
-        await sleep(2500);
-        var o = (await graph('GET', op)).json, st = String(o.status || '').toLowerCase();
-        if (st === 'completed') { done = true; newId = String(o.resourceLocation || '').split('/sections/')[1] || ''; break; }
-        if (st === 'failed') throw new Error('OneNote could not make the copy' + (o.error && o.error.message ? ': ' + o.error.message : '.'));
+    var newId = '', count = 0, viaServer = false;
+    if (store.get('byhand') !== '1') {
+      try { newId = await serverCopy(tpl, name); viaServer = true; }
+      catch (e) {
+        if (e.needSignIn || !(e.status === 501 || e.status === 400 || /not implemented|not supported/i.test(e.message))) throw e;
+        store.set('byhand', '1');
+        print('OneNote cannot copy whole sections in personal notebooks,');
+        print('so the pages are copied one at a time instead.');
       }
-      if (!done) throw new Error('OneNote is still working on the copy. Check the notebook in a few minutes before trying again.');
     }
-    if (newId) { try { await removeHowTo(newId); } catch (e) {} }
+    if (!viaServer) { var made = await copyByHand(tpl, name); newId = made.id; count = made.count; }
+    else if (newId) { try { await removeHowTo(newId); } catch (e) {} }
     sections.push({ id: newId || ('new' + Date.now()), name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
-    print('        1 section(s) copied.');
+    print('        ' + (viaServer ? '1 section(s)' : count + ' page(s)') + ' copied.');
     print('Created "' + name + '"' + (tpl.groupName ? ' in ' + tpl.groupName : '') + '. It can take a minute to appear in OneNote.');
     print('');
+  }
+  async function serverCopy(tpl, name) {
+    var action = tpl.groupId ? 'copyToSectionGroup' : 'copyToNotebook';
+    var r = await graph('POST', '/me/onenote/sections/' + encodeURIComponent(tpl.id) + '/' + action, { id: tpl.groupId || tpl.nbId, renameAs: name });
+    var op = r.headers['operation-location'] || r.headers['Operation-Location'] || '';
+    if (!op) return '';
+    var until = Date.now() + 4 * 60 * 1000;
+    while (Date.now() < until) {
+      await sleep(2500);
+      var o = (await graph('GET', op)).json, st = String(o.status || '').toLowerCase();
+      if (st === 'completed') return String(o.resourceLocation || '').split('/sections/')[1] || '';
+      if (st === 'failed') throw new Error('OneNote could not make the copy' + (o.error && o.error.message ? ': ' + o.error.message : '.'));
+    }
+    throw new Error('OneNote is still working on the copy. Check the notebook in a few minutes before trying again.');
+  }
+  // a page's HTML as OneNote gives it, made ready to be sent back as a new page
+  function pageHtmlForCopy(html) {
+    return String(html || '').replace(/<meta\s+name="created"[^>]*>/i, '').replace(/\sid="[^"]*"/g, '');
+  }
+  // Personal notebooks: make the section, then recreate each template page in it, in order.
+  async function copyByHand(tpl, name) {
+    var enc = encodeURIComponent;
+    var pages = await graphAll('/me/onenote/sections/' + enc(tpl.id) + '/pages?pagelevel=true&$top=100');
+    pages = pages.filter(function (p) { return p.title !== HOWTO; })
+      .sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); });
+    if (!pages.length) throw new Error('That template has no pages to copy.');
+    var where = tpl.groupId ? '/me/onenote/sectionGroups/' + enc(tpl.groupId) + '/sections' : '/me/onenote/notebooks/' + enc(tpl.nbId) + '/sections';
+    var sec = (await graph('POST', where, { displayName: name })).json;
+    if (!sec.id) throw new Error('OneNote did not create the section.');
+    var indent = [];
+    for (var i = 0; i < pages.length; i++) {
+      var p = pages[i], num = String(i + 1); if (num.length < 2) num = ' ' + num;
+      print('  ' + num + '/' + pages.length + '  ' + (p.title || 'Untitled'));
+      var made;
+      try {
+        var html = (await graph('GET', '/me/onenote/pages/' + enc(p.id) + '/content')).text;
+        made = (await graph('POST', '/me/onenote/sections/' + enc(sec.id) + '/pages', pageHtmlForCopy(html), 'text/html')).json;
+      } catch (e) {
+        if (e.needSignIn) throw e;
+        sections.push({ id: sec.id, name: name, nbId: tpl.nbId, nbName: tpl.nbName, groupId: tpl.groupId, groupName: tpl.groupName });
+        throw new Error(e.message + ' The section "' + name + '" was created with only ' + i + ' of ' + pages.length + ' pages. Delete it in OneNote before trying again.');
+      }
+      if (Number(p.level) > 0 && made.id && i > 0) indent.push({ id: made.id, level: Number(p.level) });
+      await sleep(300);
+    }
+    var failed = 0;
+    for (var k = 0; k < indent.length; k++) {
+      var ok = false;
+      for (var tries = 0; tries < 3 && !ok; tries++) {
+        try { await graph('PATCH', '/me/onenote/pages/' + enc(indent[k].id), { level: indent[k].level }); ok = true; }
+        catch (e) { if (e.needSignIn) throw e; await sleep(2000); }
+      }
+      if (!ok) failed++;
+    }
+    if (failed) print('Subpages are in the right order but could not be indented. Indent them in OneNote if you want them nested.');
+    return { id: sec.id, count: pages.length };
   }
   // the template's own instructions page is not wanted in the copy
   async function removeHowTo(sectionId) {
